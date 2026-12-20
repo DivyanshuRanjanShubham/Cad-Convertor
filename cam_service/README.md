@@ -60,5 +60,12 @@ docker run -d --name mechhub-cam -p 8090:8090 -e CAM_SERVICE_TOKEN=<CONVERTER_SE
 
 Cloud Run (or any container host) with 2 CPU / 4 GB per instance, concurrency ≈ `CAM_WORKERS`,
 request timeout ≥ 60 s, min instances 1 (jobs live in memory: an instance scaled to zero
-forgets them, and the studio then starts the job again). Set `CAM_SERVICE_URL` and
+forgets them, and the studio then starts the job again). Also set:
+
+- **Max instances 1** (`--max-instances 1`): a second instance doesn't know the first one's jobs, so a
+  status check that lands there gets 404, the studio forgets the job and starts it again, over and over.
+- **CPU always allocated** (`--no-cpu-throttling`): FreeCAD runs after the 202 is sent, and Cloud Run
+  otherwise slows the CPU between requests, so jobs hit the time limit.
+
+Set `CAM_SERVICE_URL` and
 `CAM_SERVICE_TOKEN` on Vercel.

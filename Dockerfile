@@ -1,7 +1,11 @@
 # ── Stage 1: Base image ───────────────────────────────────────────────────────
 # cadquery/cadquery:latest ships with a pre-configured Conda environment 
 # named 'cq' (Python 3.8) that contains all native OCCT dependencies.
-FROM cadquery/cadquery:latest
+# Pinned to an exact image so every build (local, Railway) gets the same base.
+# This is the image "latest" pointed to on 2026-12-20 (published 2022-03-30).
+# It runs Debian 10 and Python 3.8, both end of life: plan an upgrade, then change
+# the digest here on purpose, never back to "latest".
+FROM cadquery/cadquery@sha256:521b162f789334692f4971c65c6ba9d70eeaef3e9f58b4c839cbebe04c5b5af3
 
 # ── Labels ────────────────────────────────────────────────────────────────────
 LABEL org.opencontainers.image.title="mechhub-cad-converter"

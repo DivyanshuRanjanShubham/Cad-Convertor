@@ -175,7 +175,7 @@ Run the 50+ unit and integration tests inside the CadQuery base environment:
 
 ```bash
 docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint /opt/conda/envs/cq/bin/python \
-  cadquery/cadquery:latest -B -m unittest discover -s tests -v
+  cadquery/cadquery@sha256:521b162f789334692f4971c65c6ba9d70eeaef3e9f58b4c839cbebe04c5b5af3 -B -m unittest discover -s tests -v
 ```
 
 Or locally if Python 3.8+ with CadQuery/OCCT is installed:
