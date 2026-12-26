@@ -81,6 +81,7 @@ def parse_obj(data: bytes) -> List[Triangle]:
 
 def tessellate_step(step_bytes: bytes, tolerance: float = 0.1) -> List[Triangle]:
     import cadquery as cq  # only needed for STEP input
+    import measure
 
     with tempfile.NamedTemporaryFile(suffix=".step", delete=False) as f:
         f.write(step_bytes)
@@ -89,10 +90,10 @@ def tessellate_step(step_bytes: bytes, tolerance: float = 0.1) -> List[Triangle]
         shape = cq.importers.importStep(path)
         if shape is None or shape.val() is None:
             raise ValueError("STEP file could not be parsed. Ensure it is a valid AP214/AP242 file.")
-        solids = sorted(shape.solids().vals(), key=lambda s: -s.Volume())
+        solids = shape.solids().vals()
         if not solids:
             raise ValueError("STEP file contains no solid bodies.")
-        vertices, triangles = solids[0].tessellate(tolerance, 0.5)
+        vertices, triangles = measure.biggest(solids).tessellate(tolerance, 0.5)
         pts = [(v.x, v.y, v.z) for v in vertices]
         return [(pts[a], pts[b], pts[c]) for a, b, c in triangles]
     finally:

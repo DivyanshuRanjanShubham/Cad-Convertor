@@ -13,6 +13,8 @@ from typing import Any, Dict, List
 
 import cadquery as cq
 
+import measure
+
 # More distinct parts than this is better split in CAD than in a browser wizard
 MAX_SPLIT_PARTS = 20
 
@@ -68,7 +70,7 @@ def split_step(step_bytes: bytes) -> Dict[str, Any]:
 
     groups: List[Dict[str, Any]] = []
     for solid in solids:
-        body = {"solid": solid, "size": _size(solid), "volume": solid.Volume()}
+        body = {"solid": solid, "size": _size(solid), "volume": measure.volume(solid)}
         match = next((g for g in groups if _same_shape(g, body)), None)
         if match:
             match["count"] += 1
