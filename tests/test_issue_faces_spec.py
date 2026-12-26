@@ -19,6 +19,7 @@ try:
 
     import cnc_analysis
     import face_mesh
+    from test_issue_faces import exact_box
 except ImportError:  # pragma: no cover - local dev without OCCT
     cq = None
 
@@ -71,7 +72,7 @@ class IssueFacesSpecTest(unittest.TestCase):
         # Sharp corners: pocket walls (z 2 to 10) and slot walls (z -5 to 10), never
         # an outside face, which would run down to the part's bottom at z -10
         for f in found["SHARP_INTERNAL_CORNER"]:
-            b = f.BoundingBox()
+            b = exact_box(f)
             self.assertGreaterEqual(b.zmin, -5 - 0.01)
             self.assertTrue(
                 b.xmax <= 0.01 or b.xmin >= 29.4 - 0.01,

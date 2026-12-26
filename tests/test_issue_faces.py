@@ -16,7 +16,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 try:
     import cadquery as cq
+    from cadquery.occ_impl.geom import BoundBox
+    from OCP.Bnd import Bnd_Box
     from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepBndLib import BRepBndLib
     from OCP.TopoDS import TopoDS
 
     import cnc_analysis
@@ -26,6 +29,13 @@ except ImportError:  # pragma: no cover - local dev without OCCT
     cq = None
 
 TYPE_OF = {"PLANE": "plane", "CYLINDER": "cylinder", "CONE": "cone", "SPHERE": "sphere", "TORUS": "torus"}
+
+
+def exact_box(face):
+    """The face's own box. BoundingBox() is padded by 0.1 mm once the part is meshed."""
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(face.wrapped, box, False, False)
+    return BoundBox(box)
 
 
 class _Part:
@@ -59,8 +69,7 @@ class _Part:
         return tuple(sum(p[3 * v + a] for v in pts) / len(pts) for a in range(3))
 
     def bbox(self, i):
-        b = self.face(i).BoundingBox()
-        return b
+        return exact_box(self.face(i))
 
 
 @unittest.skipIf(cq is None, "CadQuery / OCP not installed")
