@@ -190,7 +190,6 @@ class JobStatusTest(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"CONVERTER_SERVICE_TOKEN": SECRET})
         self.env.start()
         self.store = main.ConversionJobStore()
-        self.store._db = None  # in-memory for the test
         self.store_patch = mock.patch.object(main, "job_store", self.store)
         self.store_patch.start()
         self.client = TestClient(main.app)

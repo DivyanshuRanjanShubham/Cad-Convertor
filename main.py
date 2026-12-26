@@ -1713,52 +1713,16 @@ def _safe_unlink(path: str) -> None:
 
 class ConversionJobStore:
     """
-    Manages conversion job states in Firestore 'conversionJobs' collection,
-    with an in-memory thread-safe dictionary fallback for local development.
+    Conversion jobs, held in this process's memory: run one replica with one worker,
+    or a /status poll can reach a process that doesn't have the job.
     """
 
-    # The memory copy holds results (base64 STL); keep only the newest jobs (P6-07)
+    # Results are held whole (base64 STL); keep only the newest jobs (P6-07)
     MEMORY_JOBS = 50
 
     def __init__(self):
         self._memory_store: Dict[str, Dict[str, Any]] = {}
         self._lock = Lock()
-        self._db = None
-
-        try:
-            project_id = (
-                os.getenv("FIREBASE_PROJECT_ID")
-                or os.getenv("GCP_PROJECT")
-                or os.getenv("GOOGLE_CLOUD_PROJECT")
-            )
-            client_email = os.getenv("FIREBASE_CLIENT_EMAIL")
-            private_key = os.getenv("FIREBASE_PRIVATE_KEY")
-
-            if project_id:
-                from google.cloud import firestore
-
-                if client_email and private_key:
-                    from google.oauth2 import service_account
-
-                    formatted_key = private_key.replace("\\n", "\n")
-                    info = {
-                        "type": "service_account",
-                        "project_id": project_id,
-                        "client_email": client_email,
-                        "private_key": formatted_key,
-                    }
-                    creds = service_account.Credentials.from_service_account_info(info)
-                    self._db = firestore.Client(project=project_id, credentials=creds)
-                    print(f"[JobStore] Firestore client connected with service account for project: {project_id}")
-                else:
-                    self._db = firestore.Client(project=project_id)
-                    print(f"[JobStore] Firestore client connected for project: {project_id}")
-            else:
-                print("[JobStore] No project_id found, using thread-safe in-memory store.")
-                self._db = None
-        except Exception as exc:
-            self._db = None
-            print(f"[JobStore] Firestore initialization skipped (using in-memory store): {exc}")
 
     def create_job(self, job_id: str, file_name: str, file_size: int, owner: str) -> dict:
         """`owner` is the caller id from RequireCallerMiddleware ("user:<uid>" or
@@ -1780,12 +1744,6 @@ class ConversionJobStore:
             self._memory_store[job_id] = job_data.copy()
             self._evict()
 
-        if self._db:
-            try:
-                self._db.collection("conversionJobs").document(job_id).set(job_data)
-            except Exception as exc:
-                print(f"[JobStore] Error writing job to Firestore: {exc}")
-
         return job_data
 
     def update_job(self, job_id: str, updates: dict) -> dict:
@@ -1801,12 +1759,6 @@ class ConversionJobStore:
                 self._memory_store[job_id] = current
                 self._evict()
 
-        if self._db:
-            try:
-                self._db.collection("conversionJobs").document(job_id).update(updates)
-            except Exception as exc:
-                print(f"[JobStore] Error updating job in Firestore: {exc}")
-
         return current
 
     def _evict(self):
@@ -1814,22 +1766,7 @@ class ConversionJobStore:
         while len(self._memory_store) > self.MEMORY_JOBS:
             del self._memory_store[next(iter(self._memory_store))]
 
-    @property
-    def mode(self) -> str:
-        """'firestore' when jobs are shared across replicas, else 'memory' (single replica only)."""
-        return "firestore" if self._db else "memory"
-
     def get_job(self, job_id: str) -> Optional[dict]:
-        # With Firestore, it is the source of truth: another replica may be running
-        # this job, so a copy held here would go stale. Memory is only a fallback.
-        if self._db:
-            try:
-                doc = self._db.collection("conversionJobs").document(job_id).get()
-                if doc.exists:
-                    return doc.to_dict()
-            except Exception as exc:
-                print(f"[JobStore] Error reading job from Firestore: {exc}")
-
         with self._lock:
             if job_id in self._memory_store:
                 return self._memory_store[job_id].copy()
@@ -1898,10 +1835,8 @@ def root() -> dict:
 
 @app.get("/health", tags=["ops"])
 def health() -> dict:
-    """Liveness probe — Railway / Docker health check hits this.
-    jobStore must read "firestore" before running more than one replica:
-    with "memory", a status poll that reaches another replica can't find the job."""
-    return {"status": "ok", "version": app.version, "jobStore": job_store.mode}
+    """Liveness probe — Railway / Docker health check hits this."""
+    return {"status": "ok", "version": app.version}
 
 
 async def _read_step_upload(file: UploadFile) -> Tuple[str, bytes]:

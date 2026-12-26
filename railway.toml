@@ -10,10 +10,8 @@ healthcheckPath = "/health"
 healthcheckTimeout = 180   # OCCT warm-up can take ~30-60s on first start
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
-# Raise to 2 only once production's GET /health reports "jobStore": "firestore".
-# With the in-memory store, a /status poll that reaches the other replica can't
-# find the job. Needs FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL and
-# FIREBASE_PRIVATE_KEY set on this service (see README → Deployment).
+# Keep at 1: conversion jobs live in this process's memory, so a /status poll that
+# reached another replica would not find its job.
 numReplicas = 1
 
 [deploy.resources]
