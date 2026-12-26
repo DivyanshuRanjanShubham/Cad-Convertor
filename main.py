@@ -43,6 +43,7 @@ from fastapi.responses import JSONResponse
 
 from pydantic import BaseModel, Field
 
+import measure
 from cnc_analysis import analyze_step_cnc
 from print_analysis import analyze_print_file
 from sheet_analysis import analyze_sheet_workplane, analyze_step_sheet
@@ -1590,7 +1591,7 @@ def _bodies(shape, triangle_count: int) -> List[Dict[str, Any]]:
         bodies.append({
             "index": i,
             "boundingBox": _solid_bounding_box(solid),
-            "volumeMm3": round(solid.Volume(), 1),
+            "volumeMm3": round(measure.volume(solid), 1),
             "triangleStart": start,
             "triangleCount": count,
         })

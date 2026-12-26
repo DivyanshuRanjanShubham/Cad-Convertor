@@ -29,6 +29,7 @@ from OCP.TopTools import TopTools_IndexedMapOfShape
 
 import cnc_analysis
 import face_mesh
+import measure
 
 VERSION = "sheet-1"
 # A hole counts as a sheet through-hole when its depth is within this band of t
@@ -123,11 +124,11 @@ def analyze_sheet_workplane(
     """Measure a sheet part. `bends` come from the converter's bend detector
     (main._extract_bend_features_v2); thickness is measured here unless given."""
     t0 = time.perf_counter()
-    solids = sorted(workplane.solids().vals(), key=lambda s: -s.Volume())
+    solids = workplane.solids().vals()
     if not solids:
         raise ValueError("STEP file contains no solid bodies — sheet costing needs a closed solid.")
-    solid = solids[0]
-    volume = solid.Volume()
+    solid = measure.biggest(solids)
+    volume, surface_area = measure.volume_and_area(solid)
     if volume <= 0:
         raise ValueError("Solid has zero or negative volume — check that the model is closed.")
 
@@ -136,7 +137,6 @@ def analyze_sheet_workplane(
     face_map = TopTools_IndexedMapOfShape()
     TopExp.MapShapes_s(shape_wrapped, TopAbs_FACE, face_map)
 
-    surface_area = 0.0
     inner_wires = 0
     planar_faces = []
     concave_cyls = []
@@ -145,7 +145,6 @@ def analyze_sheet_workplane(
         fw = TopoDS.Face_s(face_map.FindKey(i))
         face = cq.Face(fw)
         area = face.Area()
-        surface_area += area
         info = cnc_analysis._surface_info(fw)
         if info["type"] == "plane":
             planar_faces.append((fw, area))

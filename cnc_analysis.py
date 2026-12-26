@@ -45,6 +45,7 @@ from OCP.gp import gp_Ax3, gp_Dir, gp_Lin, gp_Pln, gp_Pnt, gp_Pnt2d, gp_Trsf, gp
 
 import cnc_model
 import face_mesh
+import measure
 
 Vec3 = Tuple[float, float, float]
 
@@ -956,14 +957,14 @@ def _detect_pockets(
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 def extract_cnc_geometry(workplane: cq.Workplane) -> Dict[str, Any]:
-    solids = sorted(workplane.solids().vals(), key=lambda s: -s.Volume())
+    solids = workplane.solids().vals()
     if not solids:
         raise ValueError("STEP file contains no solid bodies — CNC costing needs a closed solid.")
-    solid = solids[0]
+    solid = measure.biggest(solids)
     shape_wrapped = solid.wrapped
 
     bb = solid.BoundingBox()
-    volume = solid.Volume()
+    volume, surface_area = measure.volume_and_area(solid)
     if volume <= 0:
         raise ValueError("Solid has zero or negative volume — check that the model is closed.")
 
@@ -1168,7 +1169,7 @@ def extract_cnc_geometry(workplane: cq.Workplane) -> Dict[str, Any]:
 
     return {
         "volumeMm3": volume,
-        "surfaceAreaMm2": total_area,
+        "surfaceAreaMm2": surface_area,
         "bbox": (bb.xlen, bb.ylen, bb.zlen),
         "faceCount": face_count,
         "bodyCount": len(solids),
