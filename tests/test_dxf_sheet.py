@@ -73,6 +73,48 @@ class DxfSheetTest(unittest.TestCase):
         self.assertEqual(r["holes"], [{"diameterMm": 4.2, "count": 2}])
         self.assertEqual((r["boundingBox"]["x"], r["boundingBox"]["y"]), (200.0, 100.0))
 
+    def _bracket_blank(self, bend_layer):
+        """96 x 50 blank with a hole each side of two bend lines that end on the outline"""
+        doc = main.ezdxf.new()
+        msp = doc.modelspace()
+        xs = [0, 35, 41, 96]
+        for y in (0, 50):
+            for a, b in zip(xs, xs[1:]):
+                msp.add_line((a, y), (b, y), dxfattribs={"layer": "OUTER"})
+        for x in (0, 96):
+            msp.add_line((x, 0), (x, 50), dxfattribs={"layer": "OUTER"})
+        for x in (35, 41):
+            msp.add_line((x, 0), (x, 50), dxfattribs={"layer": bend_layer})
+        for x in (15, 70):
+            msp.add_circle((x, 25), 4, dxfattribs={"layer": "OUTER"})
+        out = main.io.StringIO()
+        doc.write(out)
+        return out.getvalue().encode()
+
+    def test_bend_lines_that_end_on_the_outline_do_not_change_the_profile(self):
+        for layer in ("BEND", "bendlines", "IV_BEND_DOWN"):
+            r = main.analyze_dxf_sheet(self._bracket_blank(layer))
+            self.assertAlmostEqual(r["flatAreaMm2"], 96 * 50 - 2 * math.pi * 16, delta=1.0)
+            self.assertEqual(r["pierces"], 3)
+            self.assertEqual(r["boundingBox"]["x"], 96.0)
+
+    def test_unnamed_bend_lines_never_give_a_piece_of_the_part(self):
+        # On an ordinary layer they can't be told from the outline: right, or refused
+        try:
+            r = main.analyze_dxf_sheet(self._bracket_blank("0"))
+        except ValueError as exc:
+            self.assertIn("layer named BEND", str(exc))
+        else:
+            self.assertAlmostEqual(r["flatAreaMm2"], 96 * 50 - 2 * math.pi * 16, delta=1.0)
+
+    def test_a_file_drawn_only_on_a_bend_layer_is_still_read(self):
+        doc = main.ezdxf.new()
+        doc.modelspace().add_circle((0, 0), 10, dxfattribs={"layer": "BENDPART"})
+        out = main.io.StringIO()
+        doc.write(out)
+        r = main.analyze_dxf_sheet(out.getvalue().encode())
+        self.assertAlmostEqual(r["flatAreaMm2"], math.pi * 100, delta=0.5)
+
     def test_garbage_is_rejected(self):
         with self.assertRaises(ValueError):
             main.analyze_dxf_sheet(b"not a dxf")
