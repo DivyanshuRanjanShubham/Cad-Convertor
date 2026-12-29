@@ -22,6 +22,7 @@ import datetime
 import io
 import math
 import os
+import re
 import struct
 import tempfile
 import time
@@ -47,6 +48,7 @@ import measure
 from cnc_analysis import analyze_step_cnc
 from print_analysis import analyze_print_file
 from sheet_analysis import analyze_sheet_workplane, analyze_step_sheet
+from flat_dxf import DEFAULT_K, flat_dxf
 from split_step import split_step
 from drawing_ingest import ingest_drawing
 from service_auth import require_service_token, validate_file_url, fetch_file
@@ -1518,6 +1520,7 @@ app.add_middleware(
         "/analyze-cnc": _service_only,
         "/internal/analyze-cnc": _service_only,
         "/internal/analyze-sheet": _service_only,
+        "/internal/flat-dxf": _service_only,
         "/internal/analyze-print": _service_only,
     },
 )
@@ -2074,6 +2077,52 @@ def _dxf_unflip_ocs(msp) -> None:
         e.dxf.extrusion = (0.0, 0.0, 1.0)
 
 
+# Layers CAD tools put bend lines on: BEND, BENDLINES, IV_BEND_DOWN, FOLD, German BIEGE…
+_DXF_BEND_LAYER = re.compile(r"bend|fold|biege", re.IGNORECASE)
+_DXF_JOIN_TOLERANCE_MM = 1e-6
+
+
+def _dxf_check_joins(edges: List[cq.Edge], wires: List[cq.Wire]) -> None:
+    """Where three or more lines meet (a bend line ending on the outline), joining them
+    can follow the wrong one and close a small piece instead of the part. Refuse that:
+    the piece is smaller than the lines it came from. Raises ValueError."""
+    def key(p: cq.Vector) -> Tuple[float, float]:
+        return round(p.x, 4), round(p.y, 4)
+
+    ends = [(key(e.startPoint()), key(e.endPoint())) for e in edges if not e.IsClosed()]
+    # Lines with a free end can't be part of a closed outline
+    while True:
+        degree = Counter(p for pair in ends for p in pair)
+        kept = [pair for pair in ends if degree[pair[0]] > 1 and degree[pair[1]] > 1]
+        if len(kept) == len(ends):
+            break
+        ends = kept
+    if not any(n > 2 for n in degree.values()):
+        return
+    group: Dict[Tuple[float, float], Tuple[float, float]] = {p: p for p in degree}
+
+    def root(p):
+        while group[p] != p:
+            group[p] = group[group[p]]
+            p = group[p]
+        return p
+
+    for a, b in ends:
+        group[root(a)] = root(b)
+    boxes = [w.BoundingBox() for w in wires]
+    for start in {root(p) for p, n in degree.items() if n > 2}:
+        xs, ys = zip(*(p for p in degree if root(p) == start))
+        if not any(
+            b.xmin <= min(xs) + 1e-3 and b.xmax >= max(xs) - 1e-3
+            and b.ymin <= min(ys) + 1e-3 and b.ymax >= max(ys) - 1e-3
+            for b in boxes
+        ):
+            raise ValueError(
+                "Some lines in the DXF end on the outline, such as bend lines, so the profile isn't "
+                "clear. Put bend lines on a layer named BEND, or remove them, and upload it again."
+            )
+
+
 def analyze_dxf_sheet(dxf_bytes: bytes) -> Dict[str, Any]:
     """DXF profile → /internal/analyze-sheet body, marked profileOnly (the customer
     picks the thickness). Units are taken as millimetres. Raises ValueError on bad input."""
@@ -2089,7 +2138,12 @@ def analyze_dxf_sheet(dxf_bytes: bytes) -> Dict[str, Any]:
         # patterns (holes on INTERIOR_PROFILES, open lines on BEND / etch layers) break.
         # Join edges across all layers instead, and keep only closed contours.
         _dxf_unflip_ocs(doc.modelspace())
-        wires = [w for w in _dxf_convert(list(doc.modelspace()), 1e-6) if w.IsClosed()]
+        entities = list(doc.modelspace())
+        # Bend lines often end on the outline: joined with it, they close the wrong shape
+        profile = [e for e in entities if not _DXF_BEND_LAYER.search(e.dxf.get("layer", ""))]
+        joined = _dxf_convert(profile or entities, _DXF_JOIN_TOLERANCE_MM)
+        wires = [w for w in joined if w.IsClosed()]
+        _dxf_check_joins([e for w in joined for e in w.Edges()], wires)
         contours = []
         for w in wires:
             try:
@@ -2107,7 +2161,14 @@ def analyze_dxf_sheet(dxf_bytes: bytes) -> Dict[str, Any]:
         # Booleans keep this independent of each contour's winding direction.
         contours.sort(key=lambda c: c[0].Area(), reverse=True)
         up = cq.Vector(0, 0, DXF_NOMINAL_THICKNESS_MM)
-        body = None
+        # Slabs of the same kind in a row go in one boolean: one each takes 0.15 s a hole
+        body, kind, waiting = None, 0, []
+
+        def apply(body):
+            if not waiting:
+                return body
+            return body.cut(*waiting) if kind else body.fuse(*waiting)
+
         for i, (_, w) in enumerate(contours):
             point = w.startPoint().toPnt()
             depth = sum(
@@ -2118,10 +2179,12 @@ def analyze_dxf_sheet(dxf_bytes: bytes) -> Dict[str, Any]:
             slab = cq.Solid.extrudeLinear(w, [], up)
             if body is None:
                 body = slab
-            elif depth % 2:
-                body = body.cut(slab)
-            else:
-                body = body.fuse(slab)
+                continue
+            if depth % 2 != kind:
+                body, waiting = apply(body), []
+            kind = depth % 2
+            waiting.append(slab)
+        body = apply(body)
         solid = cq.Workplane("XY").add(body.Solids())
         result = analyze_sheet_workplane(solid, [], thickness_mm=DXF_NOMINAL_THICKNESS_MM)
         result["profileOnly"] = True
@@ -2150,6 +2213,25 @@ async def analyze_sheet_from_url(body: AnalyzeCncUrlRequest) -> JSONResponse:
     A DXF is a flat profile: no bends, and thickness is chosen by the customer."""
     content = await _fetch_for_analysis(body, SHEET_EXTENSIONS, "sheet metal costing")
     return await _run_analysis("analyze-sheet", body.fileName, _analyze_sheet_file, body.fileName, content)
+
+
+class FlatDxfRequest(AnalyzeCncUrlRequest):
+    # Beyond 0.5 the blank would be larger than the metal in the part
+    kFactor: float = Field(DEFAULT_K, ge=0.2, le=0.5)
+
+
+@app.post(
+    "/internal/flat-dxf",
+    tags=["costing"],
+    dependencies=[Depends(require_service_token)],
+)
+async def flat_dxf_from_url(body: FlatDxfRequest) -> JSONResponse:
+    """The flat cutting profile of a sheet part as a DXF (service token required), bent parts
+    unfolded with `kFactor`, checked against the solid. 422 says why a part has none."""
+    content = await _fetch_for_analysis(body, ACCEPTED_EXTENSIONS, "a cutting DXF")
+    return await _run_analysis(
+        "flat-dxf", body.fileName, flat_dxf, content, analyze_dxf_sheet, body.kFactor
+    )
 
 
 @app.post(
